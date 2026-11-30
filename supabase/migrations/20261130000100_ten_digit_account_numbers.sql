@@ -10,6 +10,7 @@ as $$
 declare
   v_candidate text;
 begin
+  perform pg_advisory_xact_lock(742019381);
   loop
     v_candidate := (1000000000 + floor(random() * 9000000000))::bigint::text;
     exit when not exists (
@@ -20,6 +21,8 @@ begin
   return v_candidate;
 end;
 $$;
+
+revoke all on function public.generate_datova_account_number() from public, anon, authenticated;
 
 create or replace function public.ensure_datova_account_number()
 returns trigger
@@ -34,6 +37,8 @@ begin
   return new;
 end;
 $$;
+
+revoke all on function public.ensure_datova_account_number() from public, anon, authenticated;
 
 drop trigger if exists ensure_datova_account_number on public.profiles;
 create trigger ensure_datova_account_number
