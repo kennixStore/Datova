@@ -120,7 +120,7 @@ if("caches" in window){caches.keys().then(keys=>Promise.all(keys.filter(key=>key
  <div class="wallet-panel-heading"><div><span class="wallet-section-kicker">DATOVA TO DATOVA</span><h2 id="transferPanelTitle">Send money</h2><p>Send funds to another DATOVA account number.</p></div><button type="button" class="transfer-close" id="walletTransferClose" aria-label="Close transfer form">×</button></div>
  <form id="walletTransferForm" class="wallet-transfer-form">
   <label for="transferRecipient">Recipient DATOVA account number</label>
-  <input id="transferRecipient" name="recipient" type="text" inputmode="text" autocomplete="off" placeholder="e.g. DTV-12345678" maxlength="20" required>
+  <input id="transferRecipient" name="recipient" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 1028457391" maxlength="10" required>
   <label for="transferAmount">Amount to send</label>
   <div class="wallet-amount-input"><span>₦</span><input id="transferAmount" name="amount" type="number" inputmode="decimal" min="100" step="0.01" placeholder="Minimum ₦100" required></div>
   <div class="transfer-quick-amounts" aria-label="Quick amount choices">
@@ -130,7 +130,7 @@ if("caches" in window){caches.keys().then(keys=>Promise.all(keys.filter(key=>key
  </form>
  <section class="transfer-recipient-card hidden" id="transferRecipientCard" aria-live="polite">
   <div class="transfer-recipient-avatar" id="transferRecipientInitials">--</div>
-  <div class="transfer-recipient-identity"><small>RECIPIENT FOUND</small><strong id="transferRecipientName">Recipient name</strong><span id="transferRecipientAccount">DTV-••••••••</span></div>
+  <div class="transfer-recipient-identity"><small>RECIPIENT FOUND</small><strong id="transferRecipientName">Recipient name</strong><span id="transferRecipientAccount">••••••••••</span></div>
   <span class="transfer-verified-badge">✓ Verified</span>
  </section>
  <section class="transfer-cost-card hidden" id="transferCostCard">
