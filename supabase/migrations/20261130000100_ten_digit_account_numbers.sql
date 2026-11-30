@@ -110,7 +110,8 @@ begin
   end if;
 
   v_account := upper(regexp_replace(coalesce(p_recipient_account_number, ''), '[[:space:]-]', '', 'g'));
-  if v_account !~ '^[0-9]{10}
+  if v_account !~ '^[0-9]{10}$' then
+    raise exception 'Enter a valid DATOVA account number';
   end if;
 
   select count(*)
@@ -401,4 +402,3 @@ grant execute on function public.transfer_datova_wallet(text, numeric, text, uui
 
 comment on function public.transfer_datova_wallet(text, numeric, text, uuid) is
   'Atomic DATOVA wallet-to-wallet transfer using unique 10-digit account numbers, server-side PIN verification and idempotent request references.';
- then
