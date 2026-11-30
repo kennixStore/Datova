@@ -1,73 +1,104 @@
--- DATOVA 10-digit internal account numbers.
--- Run this migration in Supabase SQL Editor before deploying the matching app branch.
+-- DATOVA: migrate internal account numbers to 10 numeric digits.
+-- Existing profile triggers and the unique account_number index are preserved.
+-- Existing profiles receive new numbers; profile and wallet rows are not recreated.
 
-create or replace function public.generate_datova_account_number()
-returns text
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_candidate text;
-begin
-  perform pg_advisory_xact_lock(742019381);
-  loop
-    v_candidate := (1000000000 + floor(random() * 9000000000))::bigint::text;
-    exit when not exists (
-      select 1 from public.profiles
-      where account_number = v_candidate
-    );
-  end loop;
-  return v_candidate;
-end;
-$$;
+CREATE OR REPLACE FUNCTION public.generate_datova_account_number()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  new_number text;
+BEGIN
+  IF NEW.account_number IS NULL OR NEW.account_number !~ '^[0-9]{10}$' THEN
+    -- Serialize generation so concurrent sign-ups cannot select the same candidate.
+    PERFORM pg_advisory_xact_lock(742019381);
 
-revoke all on function public.generate_datova_account_number() from public, anon, authenticated;
+    LOOP
+      new_number := (1000000000 + FLOOR(RANDOM() * 9000000000))::bigint::text;
+      EXIT WHEN NOT EXISTS (
+        SELECT 1
+        FROM public.profiles
+        WHERE account_number = new_number
+      );
+    END LOOP;
 
-create or replace function public.ensure_datova_account_number()
-returns trigger
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-begin
-  if new.account_number is null or new.account_number !~ '^[0-9]{10}$' then
-    new.account_number := public.generate_datova_account_number();
-  end if;
-  return new;
-end;
-$$;
+    NEW.account_number := new_number;
+  END IF;
 
-revoke all on function public.ensure_datova_account_number() from public, anon, authenticated;
+  RETURN NEW;
+END;
+$function$;
 
-drop trigger if exists ensure_datova_account_number on public.profiles;
-create trigger ensure_datova_account_number
-before insert or update of account_number on public.profiles
-for each row execute function public.ensure_datova_account_number();
+-- Reuse the existing authenticated recipient-preview RPC; no duplicate RPC is needed.
+CREATE OR REPLACE FUNCTION public.lookup_datova_recipient(p_account_number text)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'public', 'auth', 'pg_temp'
+AS $function$
+DECLARE
+  v_account text;
+  v_name text;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
 
--- Convert all existing DATOVA account numbers while preserving user/profile rows.
-update public.profiles
-set account_number = null
-where account_number is null or account_number !~ '^[0-9]{10}$';
+  v_account := regexp_replace(coalesce(p_account_number, ''), '[^0-9]', '', 'g');
 
-create unique index if not exists profiles_account_number_10_digit_uidx
-on public.profiles (account_number);
+  IF v_account !~ '^[0-9]{10}$' THEN
+    RAISE EXCEPTION 'Invalid DATOVA account number';
+  END IF;
 
-create or replace function public.lookup_datova_recipient_10(p_account_number text)
-returns text
-language sql
-security definer
-set search_path = public, pg_temp
-as $$
-  select nullif(btrim(p.full_name), '')
-  from public.profiles p
-  where p.account_number = regexp_replace(coalesce(p_account_number, ''), '[^0-9]', '', 'g')
-    and p.account_number ~ '^[0-9]{10}$'
-  limit 1;
-$$;
+  SELECT coalesce(
+    nullif(btrim(p.full_name), ''),
+    nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(btrim(u.raw_user_meta_data ->> 'name'), ''),
+    nullif(btrim(concat_ws(' ',
+      u.raw_user_meta_data ->> 'first_name',
+      u.raw_user_meta_data ->> 'last_name'
+    )), ''),
+    'DATOVA User'
+  )
+  INTO v_name
+  FROM public.profiles p
+  LEFT JOIN auth.users u ON u.id = p.id
+  WHERE p.account_number = v_account
+    AND p.id <> auth.uid()
+  LIMIT 1;
 
-revoke all on function public.lookup_datova_recipient_10(text) from public, anon;
-grant execute on function public.lookup_datova_recipient_10(text) to authenticated;
+  RETURN v_name;
+END;
+$function$;
+
+-- The existing BEFORE INSERT and BEFORE UPDATE triggers call this function.
+-- Setting old-format values to NULL causes that same trigger to assign new numbers.
+UPDATE public.profiles
+SET account_number = NULL
+WHERE account_number IS NULL
+   OR account_number !~ '^[0-9]{10}$';
+
+-- Retain the existing partial unique index; verify uniqueness after conversion.
+DO $function$
+BEGIN
+  IF EXISTS (
+    SELECT account_number
+    FROM public.profiles
+    WHERE account_number IS NOT NULL
+    GROUP BY account_number
+    HAVING COUNT(*) > 1
+  ) THEN
+    RAISE EXCEPTION 'Duplicate DATOVA account numbers remain after migration';
+  END IF;
+END;
+$function$;
+
+-- DATOVA internal wallet-to-wallet transfer
+-- Apply only after reviewing the database schema and testing with non-production accounts.
+-- Transfers are atomic: both wallet balances and both ledger entries commit together.
 
 create or replace function public.transfer_datova_wallet(
   p_recipient_account_number text,
@@ -109,7 +140,7 @@ begin
     raise exception 'Enter an amount of at least ₦100 with no more than two decimal places';
   end if;
 
-  v_account := upper(regexp_replace(coalesce(p_recipient_account_number, ''), '[[:space:]-]', '', 'g'));
+  v_account := regexp_replace(coalesce(p_recipient_account_number, ''), '[^0-9]', '', 'g');
   if v_account !~ '^[0-9]{10}$' then
     raise exception 'Enter a valid DATOVA account number';
   end if;
@@ -117,7 +148,7 @@ begin
   select count(*)
     into v_existing_count
   from public.profiles p
-  where upper(regexp_replace(coalesce(p.account_number, ''), '[[:space:]-]', '', 'g')) = v_account;
+  where regexp_replace(coalesce(p.account_number, ''), '[^0-9]', '', 'g') = v_account;
 
   if v_existing_count = 0 then
     raise exception 'No DATOVA account was found with that account number';
@@ -128,7 +159,7 @@ begin
   select p.id, nullif(btrim(p.full_name), '')
     into v_recipient_id, v_recipient_name
   from public.profiles p
-  where upper(regexp_replace(coalesce(p.account_number, ''), '[[:space:]-]', '', 'g')) = v_account
+  where regexp_replace(coalesce(p.account_number, ''), '[^0-9]', '', 'g') = v_account
   limit 1;
 
   if v_recipient_id = v_sender_id then
@@ -255,4 +286,5 @@ revoke all on function public.transfer_datova_wallet(text, numeric, text, uuid) 
 grant execute on function public.transfer_datova_wallet(text, numeric, text, uuid) to authenticated;
 
 comment on function public.transfer_datova_wallet(text, numeric, text, uuid) is
-  'Atomic DATOVA wallet-to-wallet transfer using unique 10-digit account numbers, server-side PIN verification and idempotent request references.';
+  'Atomic DATOVA wallet-to-wallet transfer with server-side PIN verification and idempotent request references.';
+
