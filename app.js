@@ -460,7 +460,7 @@ $("#walletTransferForm")?.addEventListener("submit",async event=>{
   button.textContent="Checking recipient…";
   try{
     const formattedAccount=recipient;
-    const {data:recipientName,error}=await supabaseClient.rpc("lookup_datova_recipient_10",{p_account_number:formattedAccount});
+    const {data:recipientName,error}=await supabaseClient.rpc("lookup_datova_recipient",{p_account_number:formattedAccount});
     if(error)throw error;
     if(!recipientName){
       message.textContent="No DATOVA account was found with that account number. Check the number and try again.";
