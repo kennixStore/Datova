@@ -450,8 +450,8 @@ $("#walletTransferForm")?.addEventListener("submit",async event=>{
   $("#transferCostCard")?.classList.add("hidden");
   message.classList.remove("error","success");
   if(!currentUser){message.textContent="Please sign in before preparing a transfer.";message.classList.add("error");openAuth("login");return;}
-  if(!/^DTV\d{8}$/.test(recipient)){message.textContent="Enter a valid DATOVA account number, for example DTV-12345678.";message.classList.add("error");return;}
-  if(recipient===String(accountNumberValue||"").toUpperCase().replace(/[\s-]/g,"")){message.textContent="You cannot send money to your own DATOVA account.";message.classList.add("error");return;}
+  if(!/^\d{10}$/.test(recipient)){message.textContent="Enter the 10-digit DATOVA account number.";message.classList.add("error");return;}
+  if(recipient===String(accountNumberValue||"").replace(/\D/g,"")){message.textContent="You cannot send money to your own DATOVA account.";message.classList.add("error");return;}
   if(!Number.isFinite(amount)||amount<100||Math.round(amount*100)!==amount*100){message.textContent="Enter at least ₦100, using no more than 2 decimal places.";message.classList.add("error");return;}
   if(walletBalanceState!=="ready"){message.textContent="Your wallet balance is not ready. Refresh your balance and try again.";message.classList.add("error");return;}
   if(amount>walletBalanceValue){message.textContent="Insufficient wallet balance for this amount.";message.classList.add("error");return;}
@@ -459,8 +459,8 @@ $("#walletTransferForm")?.addEventListener("submit",async event=>{
   button.disabled=true;
   button.textContent="Checking recipient…";
   try{
-    const formattedAccount="DTV-"+recipient.slice(3);
-    const {data:recipientName,error}=await supabaseClient.rpc("lookup_datova_recipient",{p_account_number:formattedAccount});
+    const formattedAccount=recipient;
+    const {data:recipientName,error}=await supabaseClient.rpc("lookup_datova_recipient_10",{p_account_number:formattedAccount});
     if(error)throw error;
     if(!recipientName){
       message.textContent="No DATOVA account was found with that account number. Check the number and try again.";
